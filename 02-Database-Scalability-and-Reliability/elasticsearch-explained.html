@@ -1,0 +1,479 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Elasticsearch architecture</title><script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'light'}catch(e){}</script><style>body{margin:0;background:#faf9f5;color:#2d2c33;font:17px/1.65 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:24px 16px 70px}h1,h2,h3{line-height:1.2;color:inherit}h2{margin-top:2.5em}h3{margin-top:1.8em}svg{width:100%;height:auto;max-height:460px}table{display:block;overflow:auto;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #b9b4a8;text-align:left}pre{background:#141419;color:#ececf1;padding:16px;overflow:auto;border-radius:8px;font-size:14px}code{font-family:monospace}a{color:#2563eb}.demo{border:1px solid #b9b4a8;border-radius:8px;padding:16px;margin:20px 0;background:#fff}.demo label{display:block;margin:8px 0}input,select,button{font:inherit;min-height:44px;max-width:100%;box-sizing:border-box}input[type=number]{width:100px}button{cursor:pointer;padding:5px 12px;margin:3px}#theme{position:fixed;right:10px;top:8px;z-index:2}html[data-theme=dark] body{background:#121215;color:#dcdce5}html[data-theme=dark] .demo{background:#1a1a20}html[data-theme=dark] a{color:#8ab4ff}.readout{font-weight:600;color:#b90010}html[data-theme=dark] .readout{color:#ff6572}</style><body><button id="theme" aria-label="Toggle theme">Theme</button><main><h1>Elasticsearch: architecture revision guide</h1>
+<p>Elasticsearch is a distributed search and analytics engine built on Apache Lucene. It supports full-text search, exact matching, numeric ranges, aggregations and relevance ranking. A transactional bookstore can keep PostgreSQL as its source of truth and use Elasticsearch as a rebuildable search projection.</p>
+<h2>Documents, mappings and data modelling</h2>
+<p>An index is a logical collection of JSON documents. A mapping defines field types and how fields are indexed and exposed for search, sorting and aggregation. Dynamic mapping infers types from incoming data. Explicit mappings are safer in production because unexpected fields and incorrect inferred types can cause mapping conflicts or mapping explosion. Index settings control primary shards, replicas and refresh behavior.</p>
+<pre><code class="language-json">PUT /books
+{
+  &quot;settings&quot;: {&quot;number_of_shards&quot;: 3, &quot;number_of_replicas&quot;: 1},
+  &quot;mappings&quot;: {&quot;properties&quot;: {
+    &quot;title&quot;: {&quot;type&quot;: &quot;text&quot;, &quot;fields&quot;: {&quot;keyword&quot;: {&quot;type&quot;: &quot;keyword&quot;}}},
+    &quot;author&quot;: {&quot;type&quot;: &quot;keyword&quot;},
+    &quot;price&quot;: {&quot;type&quot;: &quot;double&quot;},
+    &quot;published_date&quot;: {&quot;type&quot;: &quot;date&quot;}
+  }}
+}
+</code></pre>
+<p>Use <code>title</code> for full-text search and <code>title.keyword</code> for exact matching or alphabetical sorting. Use <code>author</code> for exact matching, with a normalizer if case-insensitive matching is required. For actual monetary calculations, consider integer minor units or <code>scaled_float</code> rather than floating-point prices.</p>
+<p>Embed reviews when they are small, bounded and usually retrieved with the book. Ordinary object arrays flatten fields, which can produce false cross-object matches. Use <code>nested</code> when conditions must match the same review, but remember that nested updates reindex the parent block. Separate reviews into their own index when they grow independently or change frequently. Elasticsearch does not offer general relational joins across indices. Parent-child relationships within an index require routing and add query overhead.</p>
+<h2>Cluster, nodes and Lucene hierarchy</h2>
+<p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 342" role="img" aria-label="hierarchy"><rect width="640" height="342" rx="12" fill="#faf9f5"/><g font-family="Arial,sans-serif" font-size="17" text-anchor="middle"><rect x="100" y="12" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="38" fill="#25232a">Cluster</text><path d="M320 54 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="78" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="104" fill="#25232a">Index: books</text><path d="M320 120 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="144" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="170" fill="#25232a">Primary / replica shard</text><path d="M320 186 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="210" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="236" fill="#25232a">Lucene index</text><path d="M320 252 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="276" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="302" fill="#25232a">Immutable segments</text></g></svg></p>
+<p>A cluster can contain one or more nodes. An Elasticsearch index has primary shards and optional replica copies. Each shard copy is an independent Lucene index containing immutable segments. Segments hold searchable structures and stored fields.</p>
+<table>
+<thead>
+<tr>
+  <th>Role</th>
+  <th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Master-eligible</td>
+  <td>Participates in elections and cluster-state publication</td>
+</tr>
+<tr>
+  <td>Elected master</td>
+  <td>Manages metadata, membership and shard allocation, not individual searches</td>
+</tr>
+<tr>
+  <td>Data</td>
+  <td>Stores shards, indexes documents and executes searches and aggregations</td>
+</tr>
+<tr>
+  <td>Ingest</td>
+  <td>Runs optional document transformation pipelines</td>
+</tr>
+<tr>
+  <td>Coordinating</td>
+  <td>Routes requests and merges responses; every node can coordinate</td>
+</tr>
+</tbody>
+</table>
+<p>Data nodes need CPU, heap, filesystem cache, disk throughput and network capacity. Dedicated roles can isolate workloads in larger deployments. Three master-eligible nodes across failure domains are a common starting point for quorum-based availability.</p>
+<h2>Indexing, updates and durability</h2>
+<p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 276" role="img" aria-label="write"><rect width="640" height="276" rx="12" fill="#faf9f5"/><g font-family="Arial,sans-serif" font-size="17" text-anchor="middle"><rect x="100" y="12" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="38" fill="#25232a">Client</text><path d="M320 54 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="78" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="104" fill="#25232a">Coordinator / optional ingest</text><path d="M320 120 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="144" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="170" fill="#25232a">Primary shard</text><path d="M320 186 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="210" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="236" fill="#25232a">In-sync replica copies</text></g></svg></p>
+<p>The receiving node routes a document to its primary shard using a hash of the routing value (normally the document ID). An optional ingest pipeline transforms the document first. The primary validates and executes the operation, then forwards it to in-sync replicas. Acknowledgement follows successful replication or removal of failed copies from the in-sync set. <code>wait_for_active_shards</code> is a precondition, not a guarantee that every configured replica remains available throughout the write.</p>
+<p>Lucene segments are immutable. An update indexes a new document version and marks the old version deleted. A delete marks the old version deleted without creating a replacement user document. An upsert inserts if absent or updates if present. Background merges reclaim eligible deleted records, subject to retention requirements. Frequent updates cause write amplification and merge pressure. Append-heavy logging workloads can still be a good fit for Elasticsearch.</p>
+<table>
+<thead>
+<tr>
+  <th>Mechanism</th>
+  <th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Refresh</td>
+  <td>Opens new searchable segments; normally around one second for actively searched indices in standard deployments</td>
+</tr>
+<tr>
+  <td>Translog</td>
+  <td>Recovers operations not yet included in a Lucene commit</td>
+</tr>
+<tr>
+  <td>Flush</td>
+  <td>Performs a Lucene commit and starts a new translog generation</td>
+</tr>
+<tr>
+  <td>Merge</td>
+  <td>Combines segments and reclaims eligible deleted records</td>
+</tr>
+</tbody>
+</table>
+<p>A successful write does not imply immediate search visibility. Real-time GET by ID can see changes before search does. With default request translog durability, acknowledged writes are fsynced on the primary and allocated replicas involved in the write. <code>refresh=wait_for</code> waits for visibility without forcing a refresh on every write. Replication is not a substitute for snapshots.</p>
+<h2>Analyzers and inverted indexes</h2><section class="demo"><label>Search terms <input id="terms" value="Java programming"></label><label>Operator <select id="op"><option>OR</option><option>AND</option></select></label><div id="matches" aria-live="polite"></div></section>
+<p>An analyzer applies optional character filters, exactly one tokenizer and optional token filters. Analysis happens at index time and for analyzed queries at search time. Compatible analyzers are normally used at both stages.</p>
+<table>
+<thead>
+<tr>
+  <th>Analyzer</th>
+  <th>Tokens for <code>The books are great.</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Standard</td>
+  <td>the, books, are, great</td>
+</tr>
+<tr>
+  <td>English</td>
+  <td>book, great</td>
+</tr>
+<tr>
+  <td>Whitespace</td>
+  <td>The, books, are, great.</td>
+</tr>
+<tr>
+  <td>Keyword analyzer</td>
+  <td>The books are great. (one token)</td>
+</tr>
+</tbody>
+</table>
+<p>The inverted index maps terms to posting lists of matching documents. Depending on configuration, postings also contain frequencies, positions and offsets. Keyword fields also use inverted indexes, normally with one term per value.</p>
+<table>
+<thead>
+<tr>
+  <th>Document</th>
+  <th>Title</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>1</td>
+  <td>Java programming</td>
+</tr>
+<tr>
+  <td>2</td>
+  <td>Advanced Java</td>
+</tr>
+<tr>
+  <td>3</td>
+  <td>Python programming</td>
+</tr>
+<tr>
+  <td>4</td>
+  <td>Java concurrent programming</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+  <th>Term</th>
+  <th>Posting list</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>java</td>
+  <td>1, 2, 4</td>
+</tr>
+<tr>
+  <td>programming</td>
+  <td>1, 3, 4</td>
+</tr>
+<tr>
+  <td>advanced</td>
+  <td>2</td>
+</tr>
+<tr>
+  <td>python</td>
+  <td>3</td>
+</tr>
+<tr>
+  <td>concurrent</td>
+  <td>4</td>
+</tr>
+</tbody>
+</table>
+<p>A default <code>match</code> query for Java programming uses OR and matches documents 1, 2, 3 and 4. With AND it matches 1 and 4. <code>match_phrase</code> requires the analyzed terms in sequence by default and matches 1. A <code>term</code> query does not analyze its input and is appropriate for exact keyword values.</p>
+<h2>Doc values, numeric indexes and source</h2>
+<p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 342" role="img" aria-label="structures"><rect width="640" height="342" rx="12" fill="#faf9f5"/><g font-family="Arial,sans-serif" font-size="17" text-anchor="middle"><rect x="100" y="12" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="38" fill="#25232a">JSON document</text><path d="M320 54 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="78" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="104" fill="#25232a">Inverted index | term to IDs</text><path d="M320 120 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="144" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="170" fill="#25232a">BKD | range matching</text><path d="M320 186 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="210" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="236" fill="#25232a">Doc values | ID to value</text><path d="M320 252 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="276" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="302" fill="#25232a">_source | JSON retrieval</text></g></svg></p>
+<table>
+<thead>
+<tr>
+  <th>Structure</th>
+  <th>Access pattern</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Inverted index</td>
+  <td>Term to matching document IDs</td>
+</tr>
+<tr>
+  <td>BKD tree</td>
+  <td>Numeric, date and spatial range matching</td>
+</tr>
+<tr>
+  <td>Doc values</td>
+  <td>Document to field value for sorting, aggregations and scripts</td>
+</tr>
+<tr>
+  <td><code>_source</code></td>
+  <td>Retrieve the original JSON by default</td>
+</tr>
+</tbody>
+</table>
+<p>Doc values are compressed column-oriented structures per segment, not a single global array. They are normally enabled for keyword, numeric and date fields, not text. Numeric range queries generally use indexed points (BKD), though Lucene can choose doc-values-based execution in some contexts. PostgreSQL can also sort efficiently using a B-tree and may perform index-only scans. Row storage does not imply fetching every full row.</p>
+<h2>Distributed search and relevance</h2><section class="demo"><label>Top K <input id="k" type="range" min="1" max="3" value="2"></label><div id="merge" aria-live="polite"></div></section>
+<p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 310" role="img" aria-label="Scatter gather search"><rect width="640" height="310" rx="12" fill="#faf9f5"/><g fill="white" stroke="#9b9388"><rect x="190" y="12" width="260" height="44" rx="7"/><rect x="20" y="100" width="190" height="52" rx="7"/><rect x="225" y="100" width="190" height="52" rx="7"/><rect x="430" y="100" width="190" height="52" rx="7"/><rect x="190" y="195" width="260" height="44" rx="7"/><rect x="190" y="260" width="260" height="40" rx="7"/></g><g fill="none" stroke="#c9000d" stroke-width="2"><path d="M320 56 L115 100 M320 56 V100 M320 56 L525 100 M115 152 L320 195 M320 152 V195 M525 152 L320 195 M320 239 V260"/></g><g font-family="Arial" font-size="16" fill="#25232a" text-anchor="middle"><text x="320" y="39">Coordinator: scatter query</text><text x="115" y="130">Shard 0: top K</text><text x="320" y="130">Shard 1: top K</text><text x="525" y="130">Shard 2: top K</text><text x="320" y="222">Merge global top K</text><text x="320" y="285">Fetch winning JSON</text></g></svg></p>
+<p>The coordinator identifies relevant shards and selects one available copy of each. Each shard analyzes the query, finds matching documents and collects local top hits. The coordinator merges candidate references and sort values, then fetches the winning documents from their shards. It does not fetch all matching JSON documents. Lucene can reorder or optimize operations internally.</p>
+<pre><code class="language-json">GET /books/_search
+{
+  &quot;size&quot;: 10,
+  &quot;query&quot;: {&quot;bool&quot;: {
+    &quot;must&quot;: [{&quot;match&quot;: {&quot;title&quot;: {&quot;query&quot;: &quot;Java programming&quot;, &quot;operator&quot;: &quot;and&quot;}}}],
+    &quot;filter&quot;: [
+      {&quot;term&quot;: {&quot;author&quot;: &quot;Robert Martin&quot;}},
+      {&quot;range&quot;: {&quot;price&quot;: {&quot;gte&quot;: 300, &quot;lte&quot;: 1000}}}
+    ]
+  }},
+  &quot;sort&quot;: [{&quot;price&quot;: &quot;asc&quot;}]
+}
+</code></pre>
+<p>Title and author use inverted indexes. Price range generally uses BKD. Price sorting uses doc values. With three shards, at most 30 local top-10 candidates are merged before fetching the global top 10. The default hit size is 10. Explicit field sorting normally skips scoring unless requested or required. Query context can score relevance, while filter context tests eligibility without scoring and eligible filters may be cached. The title could also be a filter here.</p>
+<p>BM25 is the default relevance similarity. It rewards matching terms, gives rarer terms more weight, saturates the benefit of repeated terms and normalizes for field length. Default distributed scoring uses shard-local statistics, which can differ across shards. <code>dfs_query_then_fetch</code> can gather global term statistics at extra cost. BM25 scores are not probabilities.</p>
+<p>Deep pagination is expensive. With 20 shards and <code>from: 100000, size: 10</code>, each shard may collect up to 100,010 candidates, or 2,000,200 across shards, before the coordinator discards the first 100,000 global hits. The default result window is 10,000. Prefer <code>search_after</code> with a deterministic sort and point-in-time (PIT) for deep sequential pagination. PIT preserves a search view but consumes resources and should be closed. It does not provide arbitrary page jumps.</p>
+<h2>Sharding: six architect interview questions</h2>
+<h3>How many primary shards should I create?</h3><section class="demo"><label>Indexed GB <input id="gb" type="number" min="1" value="300"></label><label>Target GB per shard <input id="target" type="number" min="1" value="30"></label><label>Replicas <select id="rep"><option>0</option><option selected>1</option><option>2</option></select></label><div id="capacity" aria-live="polite"></div></section>
+<p>Estimate retained primary indexed size from representative ingestion, not raw JSON alone. A common starting guideline is 10-50 GB per shard and fewer than 200 million documents per shard, not a hard limit. For 300 GB and a 30 GB target, start with 10 primaries. With one replica, 20 copies occupy roughly 600 GB before merge headroom, translogs and other overhead. On three evenly loaded data nodes this averages 200 GB per node. Benchmark peak indexing throughput, query fan-out, p95/p99 latency, recovery time, skew and failure capacity. Choose replicas separately for availability and read concurrency. Avoid choosing shard count solely from node count.</p>
+<h3>What happens when a data node crashes?</h3><section class="demo"><button id="fail">Fail node A</button><button id="recover">Recover replica on C</button><button id="reset">Reset</button><div id="state" aria-live="polite"></div></section>
+<p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 210" role="img" aria-label="failure"><rect width="640" height="210" rx="12" fill="#faf9f5"/><g font-family="Arial,sans-serif" font-size="17" text-anchor="middle"><rect x="100" y="12" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="38" fill="#25232a">Node A: primary lost</text><path d="M320 54 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="78" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="104" fill="#25232a">Node B: replica promoted</text><path d="M320 120 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="144" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="170" fill="#25232a">Node C: new replica recovered</text></g></svg></p>
+<p>The elected master detects loss of membership and updates allocation. If an in-sync replica exists for a lost primary, it can be promoted. Searches route to surviving copies, although in-flight requests can fail or return partial results depending on settings. Missing replicas are rebuilt on eligible nodes when capacity and allocation rules allow. Green means all copies assigned, yellow means all primaries assigned but some replicas missing, red means at least one primary unassigned. Red does not mean every index is unavailable. Without a surviving in-sync copy, affected data may require recovery from the original node or a snapshot. Never force allocation of a stale primary without accepting possible data loss.</p>
+<h3>How is a replica promoted to primary?</h3>
+<p>The master selects an eligible in-sync replica and publishes the new cluster state. The primary term increases, fencing obsolete primary operations. Sequence numbers and checkpoints help recovery identify missing operations. The promoted copy handles new writes and replication. A returning old primary must recover as an appropriate shard copy rather than continue independently. Master quorum and in-sync allocation protect against unsafe promotion, but do not guarantee zero loss under every failure scenario.</p>
+<h3>What happens when I add a new data node?</h3>
+<p>The node joins the cluster and becomes eligible for allocation. Elasticsearch may relocate existing shard copies to balance disk usage and workload, subject to tier, awareness, disk watermarks and other rules. The source remains available during relocation until the target is ready. Recovery consumes network, disk and CPU. Adding nodes does not automatically split existing primary shards. More nodes than usable shard copies may provide little benefit for that index.</p>
+<h3>Can I increase the number of primary shards?</h3>
+<p>Not directly on an existing index. Use the split API to create a new index with a compatible multiple of the original primary count, subject to routing-shard constraints and prerequisites such as a read-only source and green health. Alternatively reindex into a new index with the desired shard count. Use aliases for an atomic cutover, and handle concurrent writes using a pause or a reliable replay/CDC strategy. Rollover can set a different shard count for future indices. Replica count can be changed dynamically.</p>
+<h3>Why can too many shards degrade performance?</h3>
+<p>Every shard is a Lucene index with segments, metadata, file handles, caches and recovery work. More shards increase cluster-state and coordination overhead, search fan-out, candidate merging and contention for CPU and search threads. Small shards may waste resources, while very large shards can slow recovery and limit parallelism. Benchmark the balance rather than maximizing shard count.</p>
+<h2>CDC and production architecture</h2><section class="demo"><label>Incoming event version <input id="version" type="number" min="1" value="2"></label><button id="apply">Apply event</button><button id="clear">Reset</button><div id="cdcstate" aria-live="polite"></div></section>
+<p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 474" role="img" aria-label="cdc"><rect width="640" height="474" rx="12" fill="#faf9f5"/><g font-family="Arial,sans-serif" font-size="17" text-anchor="middle"><rect x="100" y="12" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="38" fill="#25232a">Book service</text><path d="M320 54 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="78" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="104" fill="#25232a">PostgreSQL / WAL</text><path d="M320 120 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="144" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="170" fill="#25232a">Debezium CDC</text><path d="M320 186 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="210" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="236" fill="#25232a">Kafka</text><path d="M320 252 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="276" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="302" fill="#25232a">Indexing consumer</text><path d="M320 318 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="342" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="368" fill="#25232a">Elasticsearch</text><path d="M320 384 v19 m-5 -5 l5 5 5 -5" fill="none" stroke="#c9000d" stroke-width="2"/><rect x="100" y="408" width="440" height="42" rx="7" fill="white" stroke="#9b9388"/><text x="320" y="434" fill="#25232a">Search service reads index</text></g></svg></p>
+<p>A blog or book service writes PostgreSQL. Debezium captures committed changes from the WAL, Kafka retains events, and an indexing consumer applies them to Elasticsearch. Search requests use Elasticsearch while transactional reads can use PostgreSQL. This avoids an unsafe dual write to two independent systems. Search freshness includes CDC lag, consumer lag and refresh delay.</p>
+<table>
+<thead>
+<tr>
+  <th>Failure or change</th>
+  <th>Design response</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Elasticsearch unavailable</td>
+  <td>Retain events, retry with backoff, monitor lag and apply backpressure</td>
+</tr>
+<tr>
+  <td>Duplicate events</td>
+  <td>Stable document IDs and idempotent operations</td>
+</tr>
+<tr>
+  <td>Out-of-order events</td>
+  <td>Per-key ordering and monotonic source versions, including deletes</td>
+</tr>
+<tr>
+  <td>Poison event</td>
+  <td>Durable dead-letter handling, alert and replay</td>
+</tr>
+<tr>
+  <td>Index corruption</td>
+  <td>Rebuild from consistent snapshot plus subsequent changes</td>
+</tr>
+<tr>
+  <td>Mapping change</td>
+  <td>Versioned index, reindex/replay and atomic alias switch</td>
+</tr>
+<tr>
+  <td>Stale search after publish</td>
+  <td>Define freshness SLO and offer authoritative read by ID</td>
+</tr>
+</tbody>
+</table>
+<p>Stable IDs alone do not prevent stale events from overwriting newer data. Ensure delete handling cannot resurrect records through delayed events. Monitor CDC retention and lag, indexing rejections, disk watermarks, heap, merge pressure, shard health and search tail latency. Use bulk indexing with bounded batches and concurrency. Snapshots protect against failures that replicas cannot cover. Elasticsearch can be a primary store for appropriate search-centric or logging workloads, but transactional invariants often favor a relational source of truth.</p>
+<h2>Worked architecture exercise: e-commerce product search</h2>
+<p>The system starts with 600 GB of indexed primary data, grows by 5 GB per day, serves 10,000 search requests/sec and receives 500 product updates/sec. The targets are P99 below 100 ms, 99.99% availability, zero acknowledged product updates lost (RPO), and recovery within five minutes (RTO). PostgreSQL is the source of truth. Kafka and CDC synchronize Elasticsearch across three availability zones (AZs).</p>
+<h3>Storage and shard sizing</h3>
+<table>
+<thead>
+<tr>
+  <th>Calculation</th>
+  <th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Annual growth</td>
+  <td>1,825 GB</td>
+</tr>
+<tr>
+  <td>Projected primary data</td>
+  <td>2,425 GB</td>
+</tr>
+<tr>
+  <td>Primary shards at 50 GB target</td>
+  <td>49 minimum, round to 50</td>
+</tr>
+<tr>
+  <td>Two replicas per primary</td>
+  <td>150 total shard copies</td>
+</tr>
+<tr>
+  <td>Replicated indexed data</td>
+  <td>7,275 GB</td>
+</tr>
+<tr>
+  <td>15 nodes with 500 GB disks</td>
+  <td>97% utilization, insufficient headroom</td>
+</tr>
+<tr>
+  <td>Capacity at 70% target utilization</td>
+  <td>10,393 GB</td>
+</tr>
+<tr>
+  <td>Balanced storage-based node count</td>
+  <td>21 nodes, seven per AZ</td>
+</tr>
+</tbody>
+</table>
+<p>The storage estimate is disk capacity, not RAM. Reserve space for merges, translogs, recovery and growth. The 70% target is an illustrative engineering choice. CPU, RAM, disk I/O and measured throughput may require more nodes. The 50 GB shard size is a guideline, not a limit.</p>
+<h3>AZ failure, availability and RTO</h3>
+<p>Deploy three dedicated master-eligible nodes, one per AZ, and use allocation awareness to place one copy of each shard in each zone. Forced awareness can leave missing copies unassigned during a zone outage instead of overloading surviving zones. With one AZ down, two master voters retain quorum, eligible in-sync replicas replace lost primaries, and 100 shard copies on 14 data nodes remain. After promotion the cluster is yellow until replicas are restored. Surviving nodes face 1.5 times their normal load, assuming even distribution.</p>
+<p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 240" role="img" aria-label="Three availability zones"><rect width="640" height="240" rx="12" fill="#faf9f5"/><g font-family="Arial" text-anchor="middle" fill="#25232a" font-size="16"><rect x="12" y="12" width="196" height="210" rx="8" fill="white" stroke="#9b9388"/><text x="110" y="40">AZ 1</text><text x="110" y="72">Master voter</text><text x="110" y="108">7 data nodes</text><text x="110" y="140">50 shard copies</text><text x="110" y="174">2,425 GB</text><text x="110" y="204" fill="#b90010">Failure example</text><rect x="222" y="12" width="196" height="210" rx="8" fill="white" stroke="#9b9388"/><text x="320" y="40">AZ 2</text><text x="320" y="72">Master voter</text><text x="320" y="108">7 data nodes</text><text x="320" y="140">50 shard copies</text><text x="320" y="174">2,425 GB</text><text x="320" y="204" fill="#b90010">Survives</text><rect x="432" y="12" width="196" height="210" rx="8" fill="white" stroke="#9b9388"/><text x="530" y="40">AZ 3</text><text x="530" y="72">Master voter</text><text x="530" y="108">7 data nodes</text><text x="530" y="140">50 shard copies</text><text x="530" y="174">2,425 GB</text><text x="530" y="204" fill="#b90010">Survives</text></g></svg></p>
+<p>Multi-AZ improves availability but does not guarantee 99.99%. A 30-day time-based availability budget is 4.32 minutes. A single five-minute complete outage exceeds it. Define the request-based SLI as successful eligible searches divided by total eligible searches. Agree on whether partial results, stale data and timeouts count as failures.</p>
+<p>RTO is the maximum acceptable time to restore a defined service. Search availability, indexing availability, search freshness and full replica recovery are different milestones. For an AZ failure, an illustrative budget is 30 seconds for detection, 15 for election, 30 for promotion/routing and 45 for client recovery and validation: 120 seconds total. Measure this with failure injection rather than assuming these times.</p>
+<p>A complete cluster loss is different. Restoring 2,425 GB at an effective aggregate primary restore rate of 1 GB/sec takes about 40.4 minutes, before provisioning and replica recovery. A five-minute restore would need at least 8.08 GB/sec before overhead. If the RTO covers this failure, consider a warm standby or cross-cluster replication, and test failover. Replicas are not backups.</p>
+<h3>RPO and a 30-minute Elasticsearch outage</h3>
+<p>Write the product change and outbox event in the same PostgreSQL transaction. Use synchronous database replication and safe failover within the agreed failure scope, durable CDC offsets and WAL retention, replicated Kafka with <code>acks=all</code> and suitable minimum ISR, and consumer offset commits only after successful indexing. Inspect individual bulk response failures. Use stable document IDs plus monotonic source versions, including deletion handling, to prevent stale retries from overwriting or resurrecting products. Keep failed events durably for replay and reconcile against PostgreSQL. A transactional outbox alone does not guarantee RPO zero.</p>
+<p>At 500 updates/sec, a 30-minute outage accumulates 900,000 events. If recovery throughput is 2,000 events/sec while new events arrive at 500/sec, net clearance is 1,500/sec and catch-up takes 600 seconds (10 minutes). To catch up in five minutes after service recovery, provision at least 3,500 events/sec. Test this extra indexing load alongside search traffic. If processing capacity does not exceed arrival rate, the backlog never drains.</p>
+<p>Search freshness is separate from RPO. For example, agree with the business whether 99.9% of committed updates must become searchable within five seconds. A 30-minute search outage cannot itself satisfy a five-minute search RTO without an alternative serving path.</p>
+<div class="demo"><label>Outage minutes <input id="x-down" type="number" min="0" value="30"></label><label>Incoming events/sec <input id="x-in" type="number" min="1" value="500"></label><label>Recovery events/sec <input id="x-out" type="number" min="1" value="2000"></label><p id="x-back" class="readout" aria-live="polite"></p></div><h3>Search fan-out and growth strategy</h3>
+<p>A full-index search touches one copy of each of 50 logical shards, not all 150 copies. At 10,000 RPS this generates 500,000 shard query operations/sec, excluding fetch and retries. With 21 nodes the average is 23,810 operations/sec/node. With 14 surviving nodes it is 35,714. Each logical shard receives 10,000 operations/sec across its copies, or about 3,333 per copy normally and 5,000 after an AZ loss. Dividing incoming RPS by data nodes does not calculate shard workload.</p>
+<table>
+<thead>
+<tr>
+  <th>Growth option</th>
+  <th>Trade-off</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>50 primaries upfront</td>
+  <td>12 GB per shard initially, 48.5 GB after one year. Avoids migration but incurs full fan-out immediately.</td>
+</tr>
+<tr>
+  <td>Start with 15 primaries</td>
+  <td>40 GB initially. Split into a supported multiple or reindex before shards grow too large. Requires migration capacity and planning.</td>
+</tr>
+<tr>
+  <td>Category indices</td>
+  <td>Category searches can target fewer shards. Global searches still fan out. Uneven category sizes and cross-category products complicate management.</td>
+</tr>
+<tr>
+  <td>Custom routing</td>
+  <td>Route category-specific searches to fewer shards when routing is known. Risks hot shards and skew. Global searches still fan out.</td>
+</tr>
+</tbody>
+</table>
+<p>For a mutable product catalog, start with a benchmarked shard count and use versioned indices plus aliases for planned migration. Consider category partitioning only if query patterns and category sizes justify it. Time-based rollover is more natural for append-heavy data than mutable products. Synchronize concurrent writes and deletes before an atomic alias switch.</p>
+<h2>Calculating P99 and performance capacity</h2>
+<p>P99 is the latency at or below which 99% of observed requests complete. Sort N measured latencies and select rank <code>ceil( 0.99N)</code> using the nearest-rank method. For 10,000 samples, use the 9,900th value. At 10,000 RPS over a minute, at least 594,000 of 600,000 requests must complete below 100 ms to meet a strict P99 below 100 ms. Measure at the agreed end-to-end boundary and define how errors and timeouts are counted.</p>
+<h3>Allocate the latency budget</h3>
+<table>
+<thead>
+<tr>
+  <th>Component</th>
+  <th>Illustrative budget</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Load balancer</td>
+  <td>5 ms</td>
+</tr>
+<tr>
+  <td>Search service</td>
+  <td>10 ms</td>
+</tr>
+<tr>
+  <td>Network</td>
+  <td>10 ms</td>
+</tr>
+<tr>
+  <td>Distributed query phase</td>
+  <td>40 ms</td>
+</tr>
+<tr>
+  <td>Global merge</td>
+  <td>10 ms</td>
+</tr>
+<tr>
+  <td>Fetch</td>
+  <td>10 ms</td>
+</tr>
+<tr>
+  <td>Serialization</td>
+  <td>5 ms</td>
+</tr>
+<tr>
+  <td>Contingency</td>
+  <td>10 ms</td>
+</tr>
+<tr>
+  <td>Total</td>
+  <td>100 ms</td>
+</tr>
+</tbody>
+</table>
+<p>These are design budgets, not measured percentiles. Do not add component P99 values to obtain end-to-end P99. PostgreSQL, Kafka and CDC are outside the synchronous search path. Indexing can still compete for resources.</p>
+<p>Sequential calls add their actual durations. Parallel shard queries wait for the slowest required response, assuming they execute concurrently. Queueing and concurrency limits can introduce additional waves of work.</p>
+<p><code>T_{search} ≈ T_{overhead} + max(T_1,…,T_n)</code></p>
+<p>If each of 50 independent shard queries meets a 40 ms budget with probability 0.99, the probability that all meet it is <code>0.99^{50}=60.5%</code>. To achieve 99% for the query phase alone, each shard needs probability <code>0.99^{1/50}=99.9799%</code>. This assumes independent, identically distributed shard latencies. Shared resources can correlate them. It does not establish end-to-end P99.</p>
+<p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 250" role="img" aria-label="Probability all shards meet budget"><rect width="640" height="250" rx="12" fill="#faf9f5"/><g font-family="Arial" font-size="15" fill="#25232a"><path d="M55 50 V200 H610" fill="none" stroke="#9b9388"/><text x="8" y="55">100%</text><text x="20" y="205">0%</text><polyline points="60.5,51.5 66.0,52.985000000000014 71.5,54.45515 77.0,55.91059850000002 82.5,57.35149251500002 88.0,58.777977589849996 93.5,60.1901978139515 99.0,61.58829583581198 104.5,62.97241287745388 110.0,64.34268874867934 115.5,65.69926186119255 121.0,67.0422692425806 126.5,68.37184655015483 132.0,69.68812808465327 137.5,70.99124680380675 143.0,72.28133433576868 148.5,73.55852099241099 154.0,74.82293578248688 159.5,76.074706424662 165.0,77.31395936041538 170.5,78.54081976681124 176.0,79.75541156914312 181.5,80.9578574534517 187.0,82.14827887891718 192.5,83.326796090128 198.0,84.49352812922673 203.5,85.64859284793447 209.0,86.79210691945511 214.5,87.92418585026057 220.0,89.04494399175798 225.5,90.15449455184039 231.0,91.25294960632199 236.5,92.34042011025876 242.0,93.41701590915619 247.5,94.48284575006463 253.0,95.53801729256398 258.5,96.58263711963835 264.0,97.61681074844196 269.5,98.64064264095754 275.0,99.65423621454796 280.5,100.65769385240247 286.0,101.65111691387845 291.5,102.63460574473967 297.0,103.60825968729227 302.5,104.57217709041936 308.0,105.52645531951516 313.5,106.47119076632 319.0,107.40647885865681 324.5,108.33241407007024 330.0,109.24908992936955 335.5,110.15659903007585 341.0,111.05503303977508 346.5,111.94448270937734 352.0,112.82503788228357 357.5,113.69678750346073 363.0,114.55981962842613 368.5,115.41422143214187 374.0,116.26007921782045 379.5,117.09747842564224 385.0,117.92650364138582 390.5,118.74723860497197 396.0,119.55976621892225 401.5,120.36416855673302 407.0,121.1605268711657 412.5,121.94892160245404 418.0,122.72943238642951 423.5,123.50213806256521 429.0,124.26711668193956 434.5,125.02444551512016 440.0,125.77420105996896 445.5,126.51645904936926 451.0,127.25129445887558 456.5,127.97878151428682 462.0,128.69899369914395 467.5,129.41200376215252 473.0,130.117883724531 478.5,130.81670488728568 484.0,131.50853783841282 489.5,132.1934524600287 495.0,132.87151793542841 500.5,133.54280275607414 506.0,134.2073747285134 511.5,134.86530098122824 517.0,135.51664797141598 522.5,136.1614814917018 528.0,136.7998666767848 533.5,137.43186801001696 539.0,138.05754932991678 544.5,138.6769738366176 550.0,139.29020409825142 555.5,139.89730205726892 561.0,140.49832903669625 566.5,141.09334574632928 572.0,141.68241228886598 577.5,142.2655881659773 583.0,142.84293228431756 588.5,143.41450296147437 594.0,143.98035793185963 599.5,144.54055435254105 605.0,145.09514880901563" fill="none" stroke="#b90010" stroke-width="3"/><circle cx="330" cy="109.25" r="5" fill="#b90010"/><text x="340" y="100">50 shards: 60.5%</text><text x="55" y="225">0</text><text x="580" y="225">100</text><text x="320" y="245" text-anchor="middle">Participating shards</text><text x="320" y="25" text-anchor="middle">Each shard meets budget 99% of the time</text></g></svg></p>
+<div class="demo"><label>Participating shards <input id="x-shards" type="range" min="1" max="100" value="50"></label><label>Per-shard budget success <select id="x-prob"><option>99</option><option>99.9</option><option>99.99</option></select>%</label><p id="x-tail" class="readout" aria-live="polite"></p></div><h3>Little's Law and queueing</h3>
+<p>Little's Law uses averages in a stable system: <code>L=λ W</code>. At 10,000 RPS and 50 ms average response time, 500 requests are in flight on average. At 500,000 shard operations/sec and 2 ms average shard operation time, 1,000 shard operations are in flight. Neither number directly determines CPU cores or P99.</p>
+<p>In an illustrative M/M/1 queue with capacity 1,000 operations/sec, Poisson arrivals and exponential service times, mean response time is <code>1/(μ-λ)</code> seconds and P99 is <code>ln(100)/(μ-λ)</code> seconds. At 70% utilization P99 is 15.35 ms. At 95% it is 92.10 ms. At 99% it is 460.52 ms. Elasticsearch is not an M/M/1 queue. The model demonstrates why saturation increases tail latency.</p>
+<div class="demo"><label>Incoming operations/sec <input id="x-arr" type="range" min="100" max="990" step="10" value="700"></label><p id="x-queue" class="readout" aria-live="polite"></p></div><h3>Benchmark-driven node sizing</h3>
+<p>Suppose a representative benchmark suggests a sustainable 15,000 shard operations/sec per node. At 500,000 operations/sec we need 34 surviving nodes. With three equal AZs, provision 51 nodes (17 per AZ) to retain 34 after losing one. This exceeds the 21-node storage minimum. It is a hypothetical throughput estimate, not proof of P99 compliance. Test representative queries, indexing, peak traffic, AZ failure, recovery and backlog replay at cluster level. Use open-loop load generation where practical to avoid hiding queueing delays.</p>
+<h3>Latest exercise: worked answer</h3>
+<p>Given 10,000 search RPS, 40 ms average latency, 20 shards per search, sustainable throughput of 10,000 shard operations/sec/node, three AZs and a 21-node storage minimum:</p>
+<table>
+<thead>
+<tr>
+  <th>Question</th>
+  <th>Answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Average concurrent searches</td>
+  <td>400, using <code>10000 × 0.040</code></td>
+</tr>
+<tr>
+  <td>Shard operations per second</td>
+  <td>200,000, using <code>10000 × 20</code></td>
+</tr>
+<tr>
+  <td>Throughput-only surviving nodes</td>
+  <td>20, using <code>ceil(200000/10000)</code></td>
+</tr>
+<tr>
+  <td>Provisioned nodes for one AZ failure</td>
+  <td>30, ten per AZ, leaving 20 survivors</td>
+</tr>
+<tr>
+  <td>Does this guarantee P99 below 100 ms?</td>
+  <td>No. Measure end-to-end P99 under representative peak and failure workloads.</td>
+</tr>
+</tbody>
+</table>
+<p>The final starting estimate is 30 nodes because it exceeds the storage minimum of 21. Normal load is about 6,667 shard operations/sec/node and failure load is 10,000. This assumes balanced placement, no additional recovery overhead and a sustainable benchmark limit. If the requirement is to restore all replicas during the outage, recalculate disk headroom separately.</p>
+<div class="demo"><label>Search RPS <input id="x-rps" type="number" min="1" value="10000"></label><label>Shards per search <input id="x-fan" type="number" min="1" value="20"></label><label>Sustainable operations/node/sec <input id="x-rate" type="number" min="1" value="10000"></label><p id="x-cap" class="readout" aria-live="polite"></p></div><h3>Monitoring and validation</h3>
+<p>Track end-to-end P50/P95/P99, success rate, timeouts, search queues and rejections, CPU, JVM heap and GC, filesystem cache, disk I/O and watermarks, unassigned shards, recovery duration, segment merges, Kafka lag, CDC lag, outbox backlog, DLQ and end-to-end search freshness. Use Micrometer histograms with appropriate buckets and aggregate bucket counts across instances before calculating P99. Never average instance-level percentiles.</p>
+<pre><code class="language-promql">histogram_quantile(
+  0.99,
+  sum by (le) (
+    rate(http_server_requests_seconds_bucket{
+      uri=&quot;/products/search&quot;
+    }[5m])
+  )
+)
+</code></pre>
+<p>This estimates P99 over a rolling five-minute window. A suitable 100 ms bucket can measure the fraction meeting a non-strict 100 ms threshold directly. Define the measurement boundary, error handling and window with the business.</p>
+<h2>Revision checkpoints</h2>
+<ul>
+<li>Explain why text and keyword both use inverted indexes.</li>
+<li>Distinguish numeric range matching from sorting and document retrieval.</li>
+<li>Explain why acknowledgement, durability and search visibility differ.</li>
+<li>Explain why adding nodes does not increase primary shard count.</li>
+<li>Explain why replicas improve availability but do not replace backups.</li>
+<li>Explain why deep pagination is expensive and why CDC needs version handling.</li>
+</ul>
+<h2>Further reading</h2>
+<ul>
+<li><a href="https://www.elastic.co/docs">Elasticsearch documentation</a></li>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/size-your-shards.html">Size your shards</a></li>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-replication.html">Reading and writing documents</a></li>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/paginate-search-results.html">Paginate search results</a></li>
+</ul>
+<p>The sizing examples are illustrative starting points, not measured production recommendations. The guide assumes a conventional self-managed Elasticsearch deployment. Managed and serverless defaults can differ.</p>
+</main><script>const $=id=>document.getElementById(id);function show(id,s){$(id).textContent=s;$(id).className='readout'}function matches(){let t=$('terms').value.toLowerCase().match(/[a-z0-9]+/g)||[];let docs=['Java programming','Advanced Java','Python programming','Java concurrent programming'];let hits=docs.filter(d=>t.length&&($('op').value==='AND'?t.every(x=>d.toLowerCase().split(' ').includes(x)):t.some(x=>d.toLowerCase().split(' ').includes(x))));show('matches',hits.length+' matches: '+hits.join(' | '))}function merge(){let k=+$('k').value;let a=[[320,450,800],[350,400,600],[310,500,700]].map(x=>x.slice(0,k));show('merge','Local candidates: '+a.map(x=>x.join(', ')).join(' | ')+' → '+(3*k)+' candidates → global: '+a.flat().sort((a,b)=>a-b).slice(0,k).join(', '))}function capacity(){let g=Math.max(1,+$('gb').value||1),t=Math.max(1,+$('target').value||1),r=+$('rep').value,n=Math.ceil(g/t);show('capacity',n+' primaries · '+n*(1+r)+' copies · '+g*(1+r)+' GB before overhead')}let state=0;function failure(){show('state',['GREEN: A primary, B replica, C spare','YELLOW: A offline, B promoted, replica missing','GREEN: B primary, C replica recovered'][state]);$('recover').disabled=state!==1;$('fail').disabled=state!==0}let v=1;function cdc(){let n=+$('version').value;if(!Number.isInteger(n)||n<1)return;let accepted=n>v;if(accepted)v=n;show('cdcstate',(accepted?'Applied':'Ignored duplicate or stale event')+' · indexed version '+v)}for(let id of ['terms','op'])$(id).oninput=matches;$('k').oninput=merge;for(let id of ['gb','target','rep'])$(id).oninput=capacity;$('fail').onclick=()=>{state=1;failure()};$('recover').onclick=()=>{state=2;failure()};$('reset').onclick=()=>{state=0;failure()};$('apply').onclick=cdc;$('clear').onclick=()=>{v=1;show('cdcstate','Indexed version 1')};$('theme').onclick=()=>{let t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;try{localStorage.setItem('theme',t)}catch(e){}};matches();merge();capacity();failure();show('cdcstate','Indexed version 1');</script><script>(()=>{const el=id=>document.getElementById('x-'+id), val=id=>Math.max(1,Number(el(id).value)||1), out=(id,s)=>el(id).textContent=s;function update(){let ops=val('rps')*val('fan'), n=Math.ceil(ops/val('rate'));out('cap',`${ops.toLocaleString()} operations/sec | ${n} surviving nodes | ${Math.max(21,3*Math.ceil(n/2))} provisioned nodes (3 AZs, storage minimum 21)`);let s=val('shards'),p=val('prob');out('tail',`${s} shards: ${(100*(p/100)**s).toFixed(2)}% all within budget | required per shard: ${(100*.99**(1/s)).toFixed(4)}%`);let b=Math.max(0,+el('down').value||0)*60*val('in'),net=val('out')-val('in');out('back',`${b.toLocaleString()} events | catch-up: ${b===0?'0 min':net>0?(b/net/60).toFixed(2)+' min':'never'} | five-minute target: ${Math.ceil(val('in')+b/300)} events/sec`);let a=val('arr');out('queue',`${a/10}% utilization | model P99 ${(1000*Math.log(100)/(1000-a)).toFixed(2)} ms`)}document.querySelectorAll('[id^="x-"]').forEach(e=>e.addEventListener('input',update));update()})();</script></body></html>
