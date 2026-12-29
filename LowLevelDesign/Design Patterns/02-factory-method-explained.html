@@ -1,0 +1,267 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Factory Method Pattern</title><script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')|| (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')}catch(e){}</script><style>
+:root{--aui-bg-primary:#faf9f5;--aui-bg-secondary:#fff;--aui-text-primary:#2d2c33;--aui-text-muted:#6e6b75;--aui-border-color:#e5e0d3;--aui-primary:#e5000f;--aui-primary-soft:#fce8e8;--aui-pre-bg:#141419;--aui-pre-text:#ececf1;--aui-code-bg:#f2eee3;--aui-font-mono:ui-monospace,Menlo,monospace;--aui-radius-lg:8px;color-scheme:light} [data-theme=dark]{--aui-bg-primary:#121215;--aui-bg-secondary:#1a1a20;--aui-text-primary:#dcdce5;--aui-text-muted:#9d9eae;--aui-border-color:#424254;--aui-primary:#ff5263;--aui-primary-soft:#382128;--aui-code-bg:#22222a;color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:var(--aui-bg-primary);color:var(--aui-text-primary);font:1.05rem/1.7 Assistant,system-ui,sans-serif;overflow-x:clip}main{max-width:74ch;margin:auto;padding:48px 16px}h1,h2,h3{line-height:1.25;letter-spacing:-.015em}h1{font-size:2.3rem}h2{margin-top:2.4rem}h3{font-size:1.12rem}pre{background:var(--aui-pre-bg);color:var(--aui-pre-text);padding:14px 16px;border-radius:8px;overflow:auto;font: .9rem/1.6 var(--aui-font-mono);margin:0}code{font-family:var(--aui-font-mono);background:var(--aui-code-bg);border-radius:3px}pre code{background:none}button,select{min-height:44px;font:inherit;color:inherit;background:var(--aui-bg-secondary);border:1px solid var(--aui-border-color);border-radius:6px;padding:5px 12px}button{cursor:pointer}button:focus-visible,select:focus-visible{outline:2px solid var(--aui-primary)}#theme{position:fixed;right:12px;top:8px;z-index:2}figure{margin:24px 0}.panel{padding:16px;border:1px solid var(--aui-border-color);background:var(--aui-bg-secondary);border-radius:8px}.panel>div{margin:8px 0}.focus{background:var(--aui-primary-soft);padding:12px;border-left:3px solid var(--aui-primary);overflow-wrap:anywhere}.arrow{text-align:center;color:var(--aui-text-muted)}figcaption{font-size:.9rem;color:var(--aui-text-muted);margin-top:8px}.track{height:12px;border:1px solid var(--aui-border-color);border-radius:6px;overflow:hidden}.bar{height:100%;background:var(--aui-primary);transition:width .2s}.muted{background:var(--aui-text-muted)}input[type=range],progress{width:100%;accent-color:var(--aui-primary)}.pair{display:flex;gap:8px}.pair>div{flex:1;border:1px solid var(--aui-border-color);padding:10px}.pair b{display:block;font-size:1.5rem}.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{padding:8px;text-align:left;border-bottom:1px solid var(--aui-border-color)}.codehead{display:flex;justify-content:space-between;align-items:center;color:var(--aui-text-muted);font-size:.85rem;margin-top:14px} @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body><button id="theme" aria-label="Toggle dark mode">Theme</button><main><h1>Factory Method Pattern</h1>
+<p>Architecture and LLD revision | Creational patterns | Lesson 2</p>
+<h2>What problem does it solve?</h2>
+<p>Factory Method defines an object creation method and lets subclasses decide which concrete product to return. The parent works with a product interface rather than a concrete implementation. It is a Gang of Four (GoF) creational pattern.</p>
+<p>Consider a logistics service that prepares deliveries and calls <code>deliver()</code>. Road deliveries use trucks and sea deliveries use ships. A switch inside the service couples the workflow to concrete products. Adding air transport requires editing that switch. Factory Method moves that decision into concrete creators.</p>
+<pre><code class="language-java">interface Transport {
+    void deliver();
+}
+class Truck implements Transport {
+    public void deliver() { System.out.println(&quot;Road&quot;); }
+}
+class Ship implements Transport {
+    public void deliver() { System.out.println(&quot;Sea&quot;); }
+}
+</code></pre>
+<pre><code class="language-java">abstract class Logistics {
+    protected abstract Transport createTransport();
+    public void planDelivery() {
+        Transport transport = createTransport();
+        // Prepare delivery
+        transport.deliver();
+    }
+}
+class RoadLogistics extends Logistics {
+    protected Transport createTransport() {
+        return new Truck();
+    }
+}
+class SeaLogistics extends Logistics {
+    protected Transport createTransport() {
+        return new Ship();
+    }
+}
+</code></pre>
+<pre><code class="language-java">Logistics logistics = new RoadLogistics();
+logistics.planDelivery();
+</code></pre>
+<p>The inherited workflow calls the overridden factory method through runtime polymorphism. The method returns a truck, and the workflow calls its delivery logic. Adding <code>Airplane</code> and <code>AirLogistics</code> leaves the existing creators unchanged. Client selection or configuration may still need updating.</p>
+<table>
+<thead>
+<tr>
+  <th>Role</th>
+  <th>Example</th>
+  <th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Product</td>
+  <td><code>Transport</code></td>
+  <td>Common contract</td>
+</tr>
+<tr>
+  <td>Concrete product</td>
+  <td><code>Truck</code>, <code>Ship</code></td>
+  <td>Product-specific behavior</td>
+</tr>
+<tr>
+  <td>Creator</td>
+  <td><code>Logistics</code></td>
+  <td>Declares factory method</td>
+</tr>
+<tr>
+  <td>Concrete creator</td>
+  <td><code>RoadLogistics</code></td>
+  <td>Chooses concrete product</td>
+</tr>
+<tr>
+  <td>Factory method</td>
+  <td><code>createTransport()</code></td>
+  <td>Supplies product to caller</td>
+</tr>
+</tbody>
+</table>
+<p>Factory Method does not require a new instance on every call. A creator may return a cached object if the contract permits it. The defining feature is delegation of the creation decision to subclasses.</p>
+<figure><div class="panel" id="flow"><div>Common workflow: <b>planDelivery()</b></div><div class="arrow">&#8595;</div><div id="creator" class="focus">RoadLogistics.createTransport()</div><div class="arrow">&#8595;</div><div id="product">Truck.deliver()</div><p id="output" aria-live="polite">Output: Road</p><label>Transport <select id="transport"><option>Road</option><option>Sea</option><option>Air</option></select></label></div><figcaption>Change the creator. The inherited workflow stays the same.</figcaption></figure><h2>Exercise 1: Report generation</h2>
+<h3>Question asked</h3>
+<p>An application generates PDF, Excel and CSV reports. Every format follows the same workflow: fetch data from the database, validate data, create the report formatter, generate the report and save it. How would you design this using Factory Method? Identify the product interface, concrete products, abstract creator, factory method and concrete creators.</p>
+<h3>Your answer</h3>
+<p>You proposed a <code>Report</code> interface with <code>createReport()</code>, a <code>PDF</code> implementation, an abstract <code>ReportGenerator</code> with <code>generateReport()</code> and a common <code>saveReport()</code> workflow. A <code>PDFGenerator</code> would create a PDF, and the client would call <code>saveReport()</code> through the <code>ReportGenerator</code> abstraction.</p>
+<pre><code class="language-java">// Original idea, normalized pseudocode
+abstract class ReportGenerator {
+    abstract Report generateReport();
+    void saveReport() {
+        // Fetch and validate data
+        generateReport();
+        // Save report
+    }
+}
+</code></pre>
+<h3>Feedback and corrected answer</h3>
+<p>The roles were correctly identified. The missing step was invoking the product's business logic after obtaining it. Creating a PDF object does not generate a PDF report. The concrete creator also needs to extend the abstract creator and return the object. Naming the factory method separately makes the distinction clear.</p>
+<pre><code class="language-java">interface Report {
+    void createReport();
+}
+class PDF implements Report {
+    public void createReport() { /* PDF logic */ }
+}
+class Excel implements Report {
+    public void createReport() { /* Excel logic */ }
+}
+</code></pre>
+<pre><code class="language-java">abstract class ReportGenerator {
+    protected abstract Report createReportInstance();
+    public void generateReport() {
+        // Fetch and validate data
+        Report report = createReportInstance();
+        report.createReport();
+        // Save report
+    }
+}
+</code></pre>
+<pre><code class="language-java">class PDFGenerator extends ReportGenerator {
+    protected Report createReportInstance() {
+        return new PDF();
+    }
+}
+class ExcelGenerator extends ReportGenerator {
+    protected Report createReportInstance() {
+        return new Excel();
+    }
+}
+</code></pre>
+<pre><code class="language-java">ReportGenerator generator = new PDFGenerator();
+generator.generateReport();
+</code></pre>
+<p><code>createReportInstance()</code> supplies the object. <code>report.createReport()</code> executes format-specific behavior. <code>generateReport()</code> orchestrates the workflow. The last method also illustrates Template Method: the parent defines a workflow with an overridable step. Factory Method can exist without Template Method.</p>
+<p>Discussion assessment: 8/10. The main gap was separating creation from execution, not identifying the pattern. The score was qualitative.</p>
+<h2>Exercise 2: Twenty stateless Spring report formats</h2>
+<h3>Question asked</h3>
+<p>PDF, Excel and CSV are stateless Spring-managed beans. All formats share the same workflow. The client supplies the format at runtime, and the application may eventually support 20 formats. Would you introduce 20 concrete generator subclasses or use a single generator with a dependency-injected map? Why?</p>
+<h3>Your answer</h3>
+<p>You chose a single report generator with a map of injected report instances keyed by report type. Each implementation would expose a <code>reportType()</code> method, and the generator would select the matching implementation based on client input.</p>
+<h3>Feedback and corrected answer</h3>
+<p>This is the better fit for these requirements. Spring already creates the objects. The generator only needs to select behavior. Use composition instead of introducing an inheritance hierarchy with no additional purpose. An enum gives type safety, an immutable map prevents registration changes, and duplicate keys fail during initialization rather than silently replacing an implementation.</p>
+<pre><code class="language-java">enum ReportType { PDF, EXCEL, CSV }
+interface Report {
+    ReportType getSupportedType();
+    void createReport();
+}
+@Component
+class PdfReport implements Report {
+    public ReportType getSupportedType() {
+        return ReportType.PDF;
+    }
+    public void createReport() { /* PDF logic */ }
+}
+</code></pre>
+<pre><code class="language-java">@Service
+class ReportGenerator {
+    private final Map&lt;ReportType, Report&gt; reports;
+    public ReportGenerator(List&lt;Report&gt; reports) {
+        this.reports = reports.stream().collect(
+            Collectors.toUnmodifiableMap(
+                Report::getSupportedType, Function.identity()));
+    }
+    public void generateReport(ReportType type) {
+        Report report = reports.get(type);
+        if (report == null) {
+            throw new IllegalArgumentException(&quot;Unsupported: &quot; + type);
+        }
+        // Fetch and validate data
+        report.createReport();
+        // Save report
+    }
+}
+</code></pre>
+<p>Spring injects the discovered implementations as a list. The constructor builds the map once. Implement Excel and CSV using the same contract. A new JSON format requires a new bean and an enum entry, but no generator change. String keys permit more dynamic registration at the cost of compile-time type safety.</p>
+<p>This combines dependency injection, a registry and Strategy. It is not the classical Factory Method pattern. The registry selects an existing object, and Strategy selects interchangeable behavior.</p>
+<p>For the specific designs discussed, 20 formats mean 41 generator/product classes with Factory Method (one abstract creator, 20 concrete creators and 20 products) versus 21 with the registry (one generator and 20 products). Interfaces, enums and clients are excluded. This count is illustrative, not a universal property of the patterns.</p>
+<p>Discussion assessment: 10/10 for the design decision.</p>
+<figure><div class="panel"><label for="formats">Number of formats: <output id="n">20</output></label><input id="formats" type="range" min="1" max="40" value="20"><div>Factory Method: <b id="fc">41</b><div class="track"><div id="fb" class="bar" style="width:50.6%"></div></div></div><div>DI registry: <b id="dc">21</b><div class="track"><div id="db" class="bar muted" style="width:25.9%"></div></div></div></div><figcaption>Move the slider to compare the number of classes in these two specific designs.</figcaption></figure><h2>Exercise 3: Request-specific document processors</h2>
+<h3>Question asked</h3>
+<p>Every incoming request needs a new document processor. Each processor holds request-specific mutable state. PDF and Excel have different initialization requirements. A parent class defines the common workflow, and subclasses initialize the appropriate processor. Would you still use a map of singleton processor instances, or choose Factory Method? What could go wrong with singleton processors?</p>
+<h3>Your answer</h3>
+<p>You chose Factory Method. You described a document processing interface, an abstract creator with a common document generation workflow and an abstract creation step, and concrete PDF and Excel creators that handle specific initialization. The client would work through abstractions. You did not address the singleton risk part of the question.</p>
+<h3>Feedback and corrected answer</h3>
+<p>Factory Method fits the explicit requirement for subclass-specific creation within a shared workflow. Keep the product and creator contracts distinct. The client calls the creator abstraction, while the creator calls the product abstraction.</p>
+<pre><code class="language-java">interface DocumentProcessor {
+    void process(Document document);
+}
+class PdfProcessor implements DocumentProcessor {
+    private int processedPages;
+    public void process(Document document) {
+        // PDF-specific processing
+        processedPages++;
+    }
+}
+</code></pre>
+<pre><code class="language-java">abstract class DocumentGenerator {
+    protected abstract DocumentProcessor createProcessor();
+    public final void generateDocument(Document document) {
+        // Validate document
+        DocumentProcessor processor = createProcessor();
+        processor.process(document);
+        // Save processed document
+    }
+}
+</code></pre>
+<pre><code class="language-java">class PdfDocumentGenerator extends DocumentGenerator {
+    protected DocumentProcessor createProcessor() {
+        PdfProcessor processor = new PdfProcessor();
+        // PDF-specific initialization
+        return processor;
+    }
+}
+</code></pre>
+<p>An Excel creator follows the same structure with its own processor and initialization. Marking the workflow <code>final</code> is optional and protects its order from accidental overriding.</p>
+<pre><code class="language-java">DocumentGenerator generator = new PdfDocumentGenerator();
+generator.generateDocument(document1);
+generator.generateDocument(document2);
+</code></pre>
+<p>Both calls use the same generator but obtain separate processors. A fresh processor isolates its own mutable state, not the state of shared external dependencies.</p>
+<h3>Why singleton processors are risky</h3><figure><div class="panel"><label>Processor lifetime <select id="lifetime"><option value="shared">Shared singleton</option><option value="fresh">New per request</option></select></label><div class="pair"><div>Request A <b id="a">0</b></div><div>Request B <b id="b">0</b></div></div><div id="state" class="focus" aria-live="polite">Shared counter: 0</div><p id="event">Ready to read counters.</p><button id="play">Pause</button> <button id="reset">Reset</button> <label>Speed <select id="speed"><option value="1">1x</option><option value="2">2x</option><option value="0.5">0.5x</option></select></label><progress id="progress" max="4" value="0"></progress></div><figcaption>Both requests read, increment and write. Compare a lost update with isolated counters. This is one possible thread interleaving.</figcaption></figure>
+<p>Imagine requests A and B each process one page. With a shared counter initially at zero, both threads may read zero, increment locally and write one. The final counter is one instead of two. This is a lost update. Even if increments are atomic, the counter still mixes two requests. Sequential requests can also inherit stale state. Shared document buffers can cause data corruption or privacy leaks. Synchronizing the entire processor may reduce throughput and does not automatically reset state.</p>
+<p>With separate processors, A and B each have their own counter, so each ends at one. Shared dependencies must still be thread-safe.</p>
+<p>Alternatives include a stateless singleton with request-local context, a registry of factories or <code>Supplier</code> instances, or Spring prototype beans obtained through <code>ObjectProvider.getObject()</code> per request. Injecting a prototype directly into a singleton does not create a fresh object for every method call. A fresh instance alone does not require Factory Method.</p>
+<p>Final discussion assessment: 9/10 overall. The remaining gap was explaining lifecycle and concurrency risks. This is a qualitative assessment, not a formal test.</p>
+<h2>Architectural decision guide</h2>
+<table>
+<thead>
+<tr>
+  <th>Requirement</th>
+  <th>Approach</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Centralized creation based on input</td>
+  <td>Simple Factory</td>
+</tr>
+<tr>
+  <td>Subclasses control product creation</td>
+  <td>Factory Method</td>
+</tr>
+<tr>
+  <td>Select existing Spring beans</td>
+  <td>DI registry</td>
+</tr>
+<tr>
+  <td>Select interchangeable behavior</td>
+  <td>Strategy</td>
+</tr>
+<tr>
+  <td>Customize steps of a fixed workflow</td>
+  <td>Template Method</td>
+</tr>
+<tr>
+  <td>Fresh objects without inheritance</td>
+  <td>Registry of factories or suppliers</td>
+</tr>
+</tbody>
+</table>
+<p>Simple Factory is not a GoF pattern. It often uses a switch, but a registry can remove the need to modify the factory for every new type. Factory Method uses inheritance and polymorphism, separates creation from usage and supports the Open/Closed Principle at the creator/product level. It costs more classes and introduces inheritance coupling. Client selection is not eliminated. The parent depends on the product abstraction, supporting dependency inversion. Encapsulation keeps format-specific logic inside products.</p>
+<p>Interview answer: Factory Method defines a creation method and delegates the choice of concrete product to subclasses, allowing the creator to use the product through an abstraction.</p>
+<p>The examples are independent teaching snippets, not one compilable application. Imports, document models, actual data passing, database access and persistence are omitted intentionally. In production, pass request data explicitly, return the generated result and handle errors and resource cleanup.</p>
+<p>Next lesson: Abstract Factory.</p>
+</main><script>
+const $=id=>document.getElementById(id);$('theme').onclick=()=>{let t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;try{localStorage.setItem('theme',t)}catch(e){}};
+$('transport').onchange=()=>{let t=$('transport').value;$('creator').textContent=t+'Logistics.createTransport()';$('product').textContent=({Road:'Truck',Sea:'Ship',Air:'Airplane'})[t]+'.deliver()';$('output').textContent='Output: '+t};
+$('formats').oninput=()=>{let n=Number($('formats').value);$('n').value=n;$('fc').textContent=2*n+1;$('dc').textContent=n+1;$('fb').style.width=(2*n+1)/81*100+'%';$('db').style.width=(n+1)/81*100+'%'};
+let time=0,last=0,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,visible=false;function draw(){let fresh=$('lifetime').value==='fresh',step=Math.min(4,Math.floor(time));let shared=0,a=0,b=0,ra=0,rb=0;if(step>=1)ra=fresh?a:shared;if(step>=2)rb=fresh?b:shared;if(step>=3){if(fresh)a=ra+1;else shared=ra+1}if(step>=4){if(fresh)b=rb+1;else shared=rb+1}$('a').textContent=fresh?a:step>=1?ra:'0';$('b').textContent=fresh?b:step>=2?rb:'0';$('state').textContent=fresh?'Separate counters: '+a+' and '+b:'Shared counter: '+shared;$('event').textContent=['Ready to read counters.','A reads 0.','B reads 0.','A writes 1.',fresh?'B writes 1 to its own counter. Both requests are isolated.':'B writes 1 to the shared counter. One update is lost.'][step];$('progress').value=Math.min(time,4)}
+function tick(t){if(last&&playing&&visible){time+=Math.min((t-last)/1000,.1)*Number($('speed').value);if(time>=6)time=0;draw()}last=t;requestAnimationFrame(tick)}new IntersectionObserver(e=>{visible=e[0].isIntersecting}).observe($('lifetime'));$('play').textContent=playing?'Pause':'Play';$('play').onclick=()=>{playing=!playing;$('play').textContent=playing?'Pause':'Play'};$('reset').onclick=()=>{time=0;draw()};$('lifetime').onchange=()=>{time=0;draw()};draw();requestAnimationFrame(tick);
+for(const table of document.querySelectorAll('table')){let wrap=document.createElement('div');wrap.className='tablewrap';table.before(wrap);wrap.append(table)}for(const pre of document.querySelectorAll('pre')){let h=document.createElement('div');h.className='codehead';h.textContent='Java';let b=document.createElement('button');b.textContent='Copy';b.onclick=async()=>{try{await navigator.clipboard.writeText(pre.innerText);b.textContent='Copied'}catch(e){b.textContent='Select code to copy'}};h.append(b);pre.before(h)}
+</script></body></html>

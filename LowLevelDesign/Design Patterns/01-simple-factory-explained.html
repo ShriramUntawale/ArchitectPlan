@@ -1,0 +1,285 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Simple Factory | LLD Masterclass</title><script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'light'}catch(e){}</script><style>
+:root{--bg:#faf9f5;--paper:#fff;--text:#2d2c33;--muted:#6e6b75;--border:#e5e0d3;--accent:#c9000d;--soft:#fcebed;--code:#141419;--ink:#ececf1;color-scheme:light} [data-theme=dark]{--bg:#121215;--paper:#1a1a20;--text:#dcdce5;--muted:#9d9eae;--border:#424254;--accent:#ff5263;--soft:#38232a;color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:17px/1.65 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:48px 16px 64px}h1,h2{line-height:1.2;letter-spacing:-.025em}h1{font-size:clamp(32px,6vw,48px);margin:0 0 12px}h2{font-size:24px;margin-top:40px}p{margin:12px 0}pre{background:var(--code);color:var(--ink);padding:16px;border-radius:8px;overflow:auto;font:14px/1.6 ui-monospace,monospace}code{font-family:ui-monospace,monospace;overflow-wrap:anywhere}pre code{overflow-wrap:normal}table{border-collapse:collapse;width:100%;font-size:15px}td,th{border-bottom:1px solid var(--border);padding:10px;text-align:left;vertical-align:top}th{color:var(--muted)}.panel,details{background:var(--paper);border:1px solid var(--border);border-radius:8px;padding:16px;margin:20px 0}.panel label{display:block;margin:8px 0}button,select{font:inherit;min-height:44px;border:1px solid var(--border);border-radius:6px;background:var(--paper);color:var(--text);padding:6px 12px;max-width:100%}button{cursor:pointer}input{accent-color:var(--accent)}input[type=checkbox]{width:20px;height:20px;vertical-align:middle}.flow,.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:16px 0}.flow span,.flow strong,.state{padding:10px;border:1px solid var(--border);border-radius:6px}.flow strong,.state{background:var(--soft);color:var(--accent)}output{display:block;font-family:ui-monospace,monospace;font-size:14px;overflow-wrap:anywhere;margin-top:12px}.entry{padding:8px;border-bottom:1px solid var(--border)}.active{background:var(--soft);color:var(--accent)}summary{cursor:pointer;min-height:44px}.theme{position:fixed;right:12px;top:10px;z-index:2}.copy{display:block;margin-left:auto;font-size:14px}a{color:var(--accent)}:focus-visible{outline:2px solid var(--accent)}
+</style></head><body><button class="theme" id="theme" aria-label="Toggle dark mode">◐</button><main><h1>Simple Factory Pattern</h1>
+<p>LLD Masterclass | Lesson 1 of 12 | Java and Spring Boot</p>
+<h2>1. Purpose and motivation</h2>
+<p>A Simple Factory centralizes the selection and construction of concrete products behind a common contract. It is a creational idiom, not one of the 23 Gang of Four patterns. Its goal is to separate object creation from object usage.</p>
+<p>Consider an e-commerce system where OrderService, PaymentService and ShippingService send email, SMS or push notifications. Without a factory, each service repeats the following logic:</p>
+<pre><code class="language-java">Notification notification = switch (type) {
+    case EMAIL -&gt; new EmailNotification();
+    case SMS -&gt; new SmsNotification();
+    case PUSH -&gt; new PushNotification();
+};
+notification.send(message);
+</code></pre>
+<p>An interface alone does not remove coupling to concrete classes when clients still instantiate them. Adding WhatsApp requires changes in all three services and the enum, plus a new implementation. Creation logic is duplicated and changes independently of business logic.</p>
+<h2>2. Traditional Simple Factory</h2>
+<pre><code class="language-java">public interface Notification {
+    void send(String message);
+}
+</code></pre>
+<pre><code class="language-java">public enum NotificationType { EMAIL, SMS, PUSH }
+</code></pre>
+<pre><code class="language-java">public class NotificationFactory {
+    public static Notification create(NotificationType type) {
+        return switch (type) {
+            case EMAIL -&gt; new EmailNotification();
+            case SMS -&gt; new SmsNotification();
+            case PUSH -&gt; new PushNotification();
+        };
+    }
+}
+</code></pre>
+<pre><code class="language-java">Notification notification = NotificationFactory.create(type);
+notification.send(&quot;Order placed&quot;);
+</code></pre>
+<pre><code class="language-text">OrderService ----uses----&gt; NotificationFactory
+     |                            | creates
+     |                            v
+     |                    Email / SMS / Push
+     |                            | implements
+     +----uses----&gt; Notification &lt;+
+</code></pre>
+<p>The client requests a product, the factory selects and constructs it, and the concrete product implements the common interface. Runtime polymorphism dispatches <code>send()</code> to the actual implementation.</p>
+<section class="panel"><label for="channel">Choose notification type</label><select id="channel"><option>EMAIL</option><option>SMS</option><option>PUSH</option></select><div class="flow"><span>OrderService</span><b>→</b><span>Factory</span><b>→</b><strong id="product"></strong></div><output id="call"></output></section><h2>3. SOLID and the impact of change</h2>
+<table>
+<thead>
+<tr>
+  <th>Principle</th>
+  <th>Application</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>SRP</td>
+  <td>Separate creation from business orchestration</td>
+</tr>
+<tr>
+  <td>OCP</td>
+  <td>Clients remain unchanged, but the switch-based factory changes</td>
+</tr>
+<tr>
+  <td>LSP</td>
+  <td>All products must honor the Notification contract</td>
+</tr>
+<tr>
+  <td>ISP</td>
+  <td>Keep the product contract focused</td>
+</tr>
+<tr>
+  <td>DIP</td>
+  <td>Clients use the product abstraction; the factory knows concrete classes</td>
+</tr>
+</tbody>
+</table>
+<p>Your answer: the factory does not follow OCP for new notification types because its switch must be modified. Correct. The pattern localizes change rather than eliminating it. This reduces the blast radius of change.</p>
+<h2>4. Static versus instance factories</h2>
+<table>
+<thead>
+<tr>
+  <th>Static factory</th>
+  <th>Instance factory</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Convenient for simple stateless construction</td>
+  <td>Supports constructor injection naturally</td>
+</tr>
+<tr>
+  <td>No factory instance needed</td>
+  <td>Can be substituted or mocked more easily</td>
+</tr>
+<tr>
+  <td>Static methods cannot be overridden</td>
+  <td>Instance methods can support polymorphism</td>
+</tr>
+</tbody>
+</table>
+<p>A factory need not return a new object every time. Its contract may permit cached, pooled or shared instances. Java factory-style APIs include <code>LocalDate.of()</code>, <code>List.of()</code>, <code>Integer.valueOf()</code>, <code>Calendar.getInstance()</code> and <code>Executors.newFixedThreadPool()</code>. These are not necessarily GoF Factory Method implementations.</p>
+<h2>5. Spring Boot evolution</h2>
+<p>Your proposed solution was to inject the SMTP and REST clients into an instance factory. This is valid when the factory must construct products with those dependencies.</p>
+<pre><code class="language-java">@Component
+class NotificationFactory {
+    private final JavaMailSender mailSender;
+    private final RestClient restClient;
+    NotificationFactory(JavaMailSender mailSender, RestClient restClient) {
+        this.mailSender = mailSender;
+        this.restClient = restClient;
+    }
+    Notification create(NotificationType type) {
+        return switch (type) {
+            case EMAIL -&gt; new EmailNotification(mailSender);
+            case SMS -&gt; new SmsNotification(restClient);
+            case PUSH -&gt; new PushNotification();
+        };
+    }
+}
+</code></pre>
+<p>The factory still changes for new dependencies. Objects created with <code>new</code> are not automatically Spring-managed, so AOP proxies and lifecycle callbacks do not automatically apply. A better fit for stateless notification services is to let Spring construct each implementation and inject those beans into the selector. Injecting each concrete bean separately still requires changing the selector when a new type appears.</p>
+<h2>6. Registry-based selection</h2>
+<pre><code class="language-java">public interface Notification {
+    NotificationType getType();
+    void send(String recipient, String message);
+}
+</code></pre>
+<pre><code class="language-java">@Component
+class NotificationFactory {
+    private final Map&lt;NotificationType, Notification&gt; registry;
+    NotificationFactory(List&lt;Notification&gt; notifications) {
+        this.registry = notifications.stream()
+            .collect(Collectors.toUnmodifiableMap(
+                Notification::getType, Function.identity()));
+    }
+    Notification getNotification(NotificationType type) {
+        Notification result = registry.get(type);
+        if (result == null) {
+            throw new IllegalArgumentException(&quot;Unsupported type: &quot; + type);
+        }
+        return result;
+    }
+}
+</code></pre>
+<p>Spring discovers the implementations and injects the collection at startup. Each implementation declares its supported type. Duplicate keys fail during registry construction. Unsupported keys are rejected at lookup. A new bean can be registered without changing the factory, although the enum still needs a new constant. String identifiers remove that enum change but require runtime validation. This is a registry or selector rather than a traditional creation factory.</p>
+<table>
+<thead>
+<tr>
+  <th>Design</th>
+  <th style="text-align:right">Existing files changed for WhatsApp</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Direct creation in three services</td>
+  <td style="text-align:right">4</td>
+</tr>
+<tr>
+  <td>Switch-based factory</td>
+  <td style="text-align:right">2</td>
+</tr>
+<tr>
+  <td>Injected switch-based factory</td>
+  <td style="text-align:right">2</td>
+</tr>
+<tr>
+  <td>Enum-keyed registry</td>
+  <td style="text-align:right">1</td>
+</tr>
+<tr>
+  <td>String-keyed registry</td>
+  <td style="text-align:right">0</td>
+</tr>
+</tbody>
+</table>
+<p>Counts assume the example's three services, no other configuration changes, and exclude the new implementation file.</p>
+<section class="panel"><label><input type="checkbox" id="extra"> Add WhatsApp implementation</label><label for="lookup">Lookup key</label><select id="lookup"></select><div id="registry"></div><output id="result"></output><p id="impact"></p></section><h2>7. Singleton scope and thread safety</h2>
+<p>Spring components are singleton-scoped by default (one instance per bean definition per container). Singleton is not a concurrency guarantee.</p>
+<pre><code class="language-text">Thread 1: setRecipient(Alice)
+Thread 2: setRecipient(Bob)
+Thread 1: send(Alice's order) -&gt; Bob (possible race)
+</code></pre>
+<p>Your initial answer was to make the bean a singleton. The correction is to keep the singleton stateless and pass request-specific data through parameters. Shared dependencies must also support concurrent use.</p>
+<pre><code class="language-java">@Component
+class EmailNotification implements Notification {
+    private final JavaMailSender mailSender;
+    EmailNotification(JavaMailSender mailSender) {
+        this.mailSender = mailSender;
+    }
+    public NotificationType getType() { return NotificationType.EMAIL; }
+    public void send(String recipient, String message) {
+        // Send using invocation-local data and mailSender.
+    }
+}
+</code></pre>
+<p>Your answer about <code>final</code> was correct: it prevents reference reassignment, not mutation of the object.</p>
+<pre><code class="language-java">final List&lt;String&gt; recipients = new ArrayList&lt;&gt;();
+recipients.add(&quot;Alice&quot;); // Allowed; not inherently thread-safe.
+// recipients = new ArrayList&lt;&gt;(); // Compilation error.
+</code></pre>
+<p><code>List.of()</code> and <code>List.copyOf()</code> provide unmodifiable collections, not deep immutability of their elements. A final dependency field does not guarantee that the dependency is thread-safe.</p>
+<p>Spring scopes include singleton, prototype (new per retrieval), request, session, application and WebSocket. Injecting prototype beans into a singleton registry once does not create fresh objects on each lookup. Use a provider or supplier if fresh instances are required.</p>
+<section class="panel"><label><input type="checkbox" id="safe"> Use stateless method parameters</label><div class="flow"><span>Thread 1: Alice</span><span>Thread 2: Bob</span></div><div class="state" id="race"></div><output id="raceout"></output><div class="controls"><button id="play">Pause</button><button id="reset">Reset</button><label>Speed <input id="speed" type="range" min="0.5" max="2" step="0.5" value="1"></label></div></section><h2>8. Your logistics design exercise</h2>
+<p>Requirement: choose FedEx, DHL or Blue Dart at runtime, with separate API integrations and shipping cost calculations. New partners should not require changes to existing selection logic.</p>
+<p>Your solution uses a common interface, Spring components, collection injection and a string-keyed unmodifiable map directly inside ShippingService. This is a sound design. The corrected Java outline follows (imports, Shipment definition and real integrations omitted).</p>
+<pre><code class="language-java">public interface DeliveryPartner {
+    String getSupportedType();
+    void deliverItem(Shipment shipment);
+    BigDecimal shippingCost(Shipment shipment);
+}
+</code></pre>
+<pre><code class="language-java">@Component
+class FedEx implements DeliveryPartner {
+    private final RestClient restClient;
+    FedEx(RestClient restClient) { this.restClient = restClient; }
+    public String getSupportedType() { return &quot;FEDEX&quot;; }
+    public void deliverItem(Shipment shipment) { /* API call */ }
+    public BigDecimal shippingCost(Shipment shipment) {
+        throw new UnsupportedOperationException(&quot;Implement pricing&quot;);
+    }
+}
+</code></pre>
+<pre><code class="language-java">@Service
+class ShippingService {
+    private final Map&lt;String, DeliveryPartner&gt; partners;
+    ShippingService(List&lt;DeliveryPartner&gt; partners) {
+        this.partners = partners.stream()
+            .collect(Collectors.toUnmodifiableMap(
+                DeliveryPartner::getSupportedType, Function.identity()));
+    }
+    public void shipOrder(String type, Shipment shipment) {
+        DeliveryPartner partner = partners.get(type);
+        if (partner == null) {
+            throw new IllegalArgumentException(&quot;Unsupported partner: &quot; + type);
+        }
+        partner.deliverItem(shipment);
+    }
+}
+</code></pre>
+<p>Adding UPS requires a new component with a unique supported type, assuming discovery and infrastructure configuration are in place. No existing selection code changes. The <code>Shipment</code> argument avoids shared request state, and <code>BigDecimal</code> represents monetary amounts without binary floating-point rounding.</p>
+<p>This is dependency injection plus a registry plus Strategy: Spring creates the objects and ShippingService selects interchangeable behavior. A separate factory is unnecessary for one consumer. Extract a registry if tracking, cancellation and pricing services also need selection. If multiple REST clients exist, qualify the injected client for each provider.</p>
+<section class="panel"><label><input type="checkbox" id="ups"> Register UPS component</label><label for="partner">Delivery partner</label><select id="partner"></select><output id="shipping"></output></section><h2>9. Decision guide and testing</h2>
+<table>
+<thead>
+<tr>
+  <th>Situation</th>
+  <th>Choice</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Fixed implementation</td>
+  <td>Direct constructor injection</td>
+</tr>
+<tr>
+  <td>Small stable set of runtime choices</td>
+  <td>Simple switch-based factory</td>
+</tr>
+<tr>
+  <td>Frequent addition of Spring-managed strategies</td>
+  <td>Registry</td>
+</tr>
+<tr>
+  <td>Fresh products required per request</td>
+  <td>Factory with suppliers or providers</td>
+</tr>
+<tr>
+  <td>Related families of products</td>
+  <td>Consider Abstract Factory</td>
+</tr>
+</tbody>
+</table>
+<p>Test every registered type, unknown types, duplicate keys, correct delegation, and concurrent invocations without cross-request state. Prefer the simplest design that satisfies the requirement. A factory adds indirection and can become a large class if its responsibilities grow.</p>
+<h2>10. Interview revision questions</h2>
+<details><summary>What does Simple Factory solve?</summary><p>Centralizes construction and selection</p></details><details><summary>Is it a GoF pattern?</summary><p>No</p></details><details><summary>Does it satisfy OCP?</summary><p>Clients can; a switch-based factory does not for new types</p></details><details><summary>Must a factory be static?</summary><p>No</p></details><details><summary>Must it create a new object?</summary><p>No, subject to its contract</p></details><details><summary>How do you remove the switch?</summary><p>Register implementations or suppliers by key</p></details><details><summary>Factory versus DI?</summary><p>Factory selects or constructs; DI supplies dependencies</p></details><details><summary>Is a Spring singleton thread-safe?</summary><p>Not automatically</p></details><details><summary>Does final make an object immutable?</summary><p>No</p></details><details><summary>What happens when using new on a component?</summary><p>No automatic Spring management</p></details>
+<h2>11. Learning assessment</h2>
+<p>You demonstrated OCP, constructor injection, runtime selection, registry extensibility and reference immutability. Reinforce singleton thread safety by independently designing a stateless service. The logistics exercise showed that you can avoid unnecessary abstractions rather than applying a pattern mechanically.</p>
+<p>Next lesson: Factory Method, the GoF pattern that delegates product creation through an overridable method.</p>
+</main><script>
+const $=id=>document.getElementById(id); $('theme').onclick=()=>{let t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;try{localStorage.setItem('theme',t)}catch(e){}};
+function factory(){let k=$('channel').value;let n={EMAIL:'EmailNotification',SMS:'SmsNotification',PUSH:'PushNotification'}[k];$('product').textContent=n;$('call').textContent='create('+k+') returns new '+n+'()'} $('channel').onchange=factory;factory();
+function options(el,keys){let old=el.value;el.replaceChildren(...keys.map(k=>new Option(k,k)));if(keys.includes(old))el.value=old;}
+function registry(){let keys=['EMAIL','SMS','PUSH',...($('extra').checked?['WHATSAPP']:[])];options($('lookup'),[...keys,'UNKNOWN']);let map=new Map(keys.map(k=>[k,k[0]+k.slice(1).toLowerCase()+'Notification']));let k=$('lookup').value;$('registry').replaceChildren(...Array.from(map,([key,v])=>{let d=document.createElement('div');d.className='entry'+(key===k?' active':'');d.textContent=key+' → '+v;return d}));$('result').textContent=map.has(k)?'Returns existing '+map.get(k):'Unsupported type: '+k;$('impact').textContent=$('extra').checked?'Factory changes: 0. Enum changes: 1. New implementation: 1.':'Toggle WhatsApp to extend the registry.';} $('extra').onchange=registry;$('lookup').onchange=registry;registry();
+let time=0,last=0,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,visible=true;function race(){let step=Math.floor(time/1800)%5,safe=$('safe').checked;let labels=['Initial state','Thread 1 sets Alice','Thread 2 sets Bob','Thread 1 sends Alice order','Thread 2 sends Bob order'];$('race').textContent=labels[step]+' | '+(safe?'Separate invocation data':'Shared recipient: '+['null','Alice','Bob','Bob','Bob'][step]);$('raceout').textContent=step===3?(safe?'Delivered to Alice':'Race: Alice order delivered to Bob'):step===4?'Delivered to Bob':'Waiting to send';$('play').textContent=playing?'Pause':'Play';}function frame(t){if(last&&playing&&visible)time=(time+Math.min(t-last,100)*Number($('speed').value))%9000;last=t;race();requestAnimationFrame(frame)}new IntersectionObserver(e=>{visible=e[0].isIntersecting}).observe($('race'));$('play').onclick=()=>{playing=!playing;race()};$('reset').onclick=()=>{time=0;race()};$('safe').onchange=race;requestAnimationFrame(frame);
+function ship(){let keys=['FEDEX','DHL','BLUEDART',...($('ups').checked?['UPS']:[])];options($('partner'),keys);let map=new Map(keys.map(k=>[k,()=> 'Delegates delivery to '+k]));$('shipping').textContent=map.get($('partner').value)()+' | Existing selection files changed: 0';} $('ups').onchange=ship;$('partner').onchange=ship;ship();
+for(let pre of document.querySelectorAll('pre')){if(pre.textContent.split('\n').length>4){let b=document.createElement('button');b.className='copy';b.textContent='Copy code';b.onclick=async()=>{try{await navigator.clipboard.writeText(pre.textContent);b.textContent='Copied'}catch(e){b.textContent='Select code to copy'}};pre.before(b)}}
+</script></body></html>
